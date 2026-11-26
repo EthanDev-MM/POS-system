@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Simple POS</title>
+<style>
+:root{--p:#0f766e;--bg:#f4f6f8;--c:#fff;--t:#1f2937;--m:#6b7280;--b:#e5e7eb}
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,"Noto Sans Myanmar",sans-serif;background:var(--bg);color:var(--t);padding-bottom:72px}
+header{background:var(--p);color:#fff;padding:14px 16px;font-weight:700;position:sticky;top:0;z-index:5}
+main{padding:12px;max-width:720px;margin:auto}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:10px 0}
+.item{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;text-align:left;
+  font-size:15px;min-height:64px;color:var(--t)}
+.item small,small{color:var(--m)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--b)}
+.in{width:100%;padding:12px;border:1px solid var(--b);border-radius:10px;font-size:16px;margin:4px 0}
+.btn{width:100%;padding:14px;border:0;border-radius:10px;background:var(--p);color:#fff;font-size:16px;
+  font-weight:700;margin-top:8px}
+.btn.alt{background:#e5e7eb;color:var(--t)} .btn.red{background:#b91c1c}
+.qty{display:flex;align-items:center;gap:10px}
+.qty button{width:44px;height:44px;border-radius:10px;border:1px solid var(--b);background:#fff;font-size:20px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--b);
+  padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:14px 4px;border:0;background:none;font-size:14px;color:var(--m)}
+nav button.on{color:var(--p);font-weight:700}
+#ov{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+#ov .card{width:100%;max-width:360px;max-height:90vh;overflow:auto;font-family:monospace;font-size:14px}
+@media print{body>*:not(#ov){display:none}#ov{position:static;background:none;display:block}#ov button{display:none}}
+</style>
+</head>
+<body>
+<header id="hd">Simple POS</header>
+<main id="m"></main>
+<nav>
+  <button data-t="sell">Sell</button><button data-t="items">Items</button>
+  <button data-t="report">Report</button><button data-t="set">Settings</button>
+</nav>
+<div id="ov"><div class="card" id="rc"></div></div>
+<script>
+const $ = s => document.querySelector(s);
+const K = 'pos_v1';
+let D;
+try { D = JSON.parse(localStorage.getItem(K)); } catch (e) {}
+D = D || { shop: 'My Shop', cur: 'Ks', products: [], sales: [] };
+let cart = {}, tab = 'sell';
+const save = () => { try { localStorage.setItem(K, JSON.stringify(D)); } catch (e) { alert('Storage full'); } };
+const money = n => Number(n).toLocaleString() + ' ' + D.cur;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const prod = id => D.products.find(p => p.id === id);
+const isToday = t => new Date(t).toDateString() === new Date().toDateString();
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { tab = b.dataset.t; view(); });
+
+function view() {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+  $('#hd').textContent = D.shop;
+  ({ sell: sellV, items: itemsV, report: reportV, set: setV })[tab]();
+}
+
+/* ---------- SELL ---------- */
+function sellV() {
+  $('#m').innerHTML = '<input id="q" class="in" placeholder="Search item..." oninput="grid()">' +
+    '<div id="grid" class="grid"></div><div id="cart" class="card"></div>';
+  grid(); cartV();
+}
+function grid() {
+  const q = ($('#q').value || '').toLowerCase();
+  const list = D.products.filter(p => p.name.toLowerCase().includes(q));
+  $('#grid').innerHTML = list.map(p => `<button class="item" onclick="chg('${p.id}',1)">
+    <b>${esc(p.name)}</b><br><small>${money(p.price)}${p.stock !== null ? ' · ' + p.stock + ' left' : ''}</small></button>`).join('')
+    || '<small>No items yet. Add some in the Items tab.</small>';
+}
+function chg(id, d) {
+  const p = prod(id), q = (cart[id] || 0) + d;
+  if (p.stock !== null && q > p.stock) return alert('Not enough stock');
+  if (q <= 0) delete cart[id]; else cart[id] = q;
+  cartV();
+}
+function cartV() {
+  let tot = 0;
+  const rows = Object.keys(cart).map(id => {
+    const p = prod(id), q = cart[id]; tot += p.price * q;
+    return `<div class="row"><span>${esc(p.name)}<br><small>${money(p.price)}</small></span>
+      <span class="qty"><button onclick="chg('${id}',-1)">−</button><b>${q}</b>
+      <button onclick="chg('${id}',1)">+</button></span></div>`;
+  }).join('');
+  $('#cart').innerHTML = rows
+    ? rows + `<div class="row"><b>Total</b><b>${money(tot)}</b></div>
+      <select id="pay" class="in"><option>Cash</option><option>QR / Transfer</option><option>Card</option></select>
+      <button class="btn" onclick="checkout()">Checkout</button>`
+    : '<small>Cart is empty</small>';
+}
+function checkout() {
+  const lines = Object.keys(cart).map(id => {
+    const p = prod(id);
+    if (p.stock !== null) p.stock -= cart[id];
+    return { id, name: p.name, price: p.price, cost: p.cost, qty: cart[id] };
+  });
+  if (!lines.length) return;
+  const s = { id: uid(), t: Date.now(), lines, pay: $('#pay').value,
+              total: lines.reduce((a, l) => a + l.price * l.qty, 0) };
+  D.sales.push(s); save(); cart = {}; receipt(s); view();
+}
+function receipt(s) {
+  $('#rc').innerHTML = `<b>${esc(D.shop)}</b><br>${new Date(s.t).toLocaleString()}<br>#${s.id}<hr>` +
+    s.lines.map(l => `${esc(l.name)}<br>&nbsp;&nbsp;${l.qty} x ${l.price} = ${l.qty * l.price}`).join('<br>') +
+    `<hr><b>TOTAL ${money(s.total)}</b><br>Paid: ${esc(s.pay)}<br><br>Thank you!
+    <button class="btn" onclick="print()">Print</button>
+    <button class="btn alt" onclick="$('#ov').style.display='none'">Close</button>`;
+  $('#ov').style.display = 'flex';
+}
+
+/* ---------- ITEMS ---------- */
+function itemsV() {
+  $('#m').innerHTML = `<div class="card"><b>Add item</b>
+    <input id="n" class="in" placeholder="Name"><input id="pr" class="in" type="number" placeholder="Price">
+    <input id="co" class="in" type="number" placeholder="Cost (optional)">
+    <input id="st" class="in" type="number" placeholder="Stock (empty = unlimited)">
+    <button class="btn" onclick="addItem()">Save item</button></div>` +
+    D.products.map(p => `<div class="card row"><span><b>${esc(p.name)}</b><br>
+      <small>${money(p.price)} · cost ${p.cost} · stock ${p.stock === null ? '∞' : p.stock}</small></span>
+      <span><button class="qty" style="width:auto;padding:0 10px" onclick="edit('${p.id}')">Edit</button>
+      <button class="qty" style="width:auto;padding:0 10px" onclick="del('${p.id}')">Del</button></span></div>`).join('');
+}
+function addItem() {
+  const name = $('#n').value.trim(), price = parseFloat($('#pr').value);
+  if (!name || isNaN(price)) return alert('Name and price are required');
+  D.products.push({ id: uid(), name, price, cost: parseFloat($('#co').value) || 0,
+                    stock: $('#st').value === '' ? null : parseInt($('#st').value) });
+  save(); itemsV();
+}
+function edit(id) {
+  const p = prod(id);
+  const n = prompt('Name', p.name); if (n === null) return;
+  const pr = prompt('Price', p.price); if (pr === null) return;
+  const st = prompt('Stock (empty = unlimited)', p.stock === null ? '' : p.stock); if (st === null) return;
+  p.name = n.trim() || p.name; p.price = parseFloat(pr) || p.price;
+  p.stock = st === '' ? null : parseInt(st); save(); itemsV();
+}
+function del(id) {
+  if (confirm('Delete this item?')) { D.products = D.products.filter(p => p.id !== id); save(); itemsV(); }
+}
+
+/* ---------- REPORT ---------- */
+function reportV() {
+  const td = D.sales.filter(s => isToday(s.t));
+  const rev = td.reduce((a, s) => a + s.total, 0);
+  const profit = td.reduce((a, s) => a + s.lines.reduce((b, l) => b + (l.price - l.cost) * l.qty, 0), 0);
+  const top = {};
+  td.forEach(s => s.lines.forEach(l => top[l.name] = (top[l.name] || 0) + l.qty));
+  const low = D.products.filter(p => p.stock !== null && p.stock <= 5);
+  $('#m').innerHTML = `<div class="card"><b>Today</b>
+    <div class="row"><span>Sales</span><b>${td.length}</b></div>
+    <div class="row"><span>Revenue</span><b>${money(rev)}</b></div>
+    <div class="row"><span>Profit</span><b>${money(profit)}</b></div></div>
+    <div class="card"><b>Top items</b>${Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([n, q]) => `<div class="row"><span>${esc(n)}</span><b>${q}</b></div>`).join('') || '<br><small>-</small>'}</div>
+    <div class="card"><b>Low stock</b>${low.map(p => `<div class="row"><span>${esc(p.name)}</span><b>${p.stock}</b></div>`)
+      .join('') || '<br><small>All good</small>'}</div>
+    <div class="card"><b>Recent sales</b>${D.sales.slice(-15).reverse().map(s =>
+      `<div class="row" onclick='receipt(${JSON.stringify(s).replace(/'/g, "&#39;")})'>
+      <span>${new Date(s.t).toLocaleString()}</span><b>${money(s.total)}</b></div>`).join('') || '<br><small>-</small>'}</div>
+    <button class="btn alt" onclick="csv()">Export sales (CSV)</button>`;
+}
+function dl(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+}
+function csv() {
+  const r = [['date', 'sale_id', 'item', 'qty', 'price', 'payment']];
+  D.sales.forEach(s => s.lines.forEach(l =>
+    r.push([new Date(s.t).toISOString(), s.id, '"' + l.name.replace(/"/g, '""') + '"', l.qty, l.price, s.pay])));
+  dl('sales.csv', '\uFEFF' + r.map(x => x.join(',')).join('\n'), 'text/csv');
+}
+
+/* ---------- SETTINGS ---------- */
+function setV() {
+  $('#m').innerHTML = `<div class="card"><b>Shop</b>
+    <input id="sn" class="in" value="${esc(D.shop)}" placeholder="Shop name">
+    <input id="cu" class="in" value="${esc(D.cur)}" placeholder="Currency (Ks, THB, $)">
+    <button class="btn" onclick="D.shop=$('#sn').value||D.shop;D.cur=$('#cu').value||D.cur;save();view()">Save</button></div>
+    <div class="card"><b>Backup</b><button class="btn alt" onclick="dl('pos-backup.json',JSON.stringify(D),'application/json')">
+    Download backup</button><input id="rf" type="file" accept=".json" class="in" onchange="restore(this)"></div>
+    <button class="btn red" onclick="if(confirm('Delete ALL data?')){localStorage.removeItem(K);location.reload()}">Reset all data</button>`;
+}
+function restore(el) {
+  const f = el.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { try { D = JSON.parse(r.result); save(); view(); alert('Restored'); } catch (e) { alert('Invalid file'); } };
+  r.readAsText(f);
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+view();
+</script>
+</body>
+</html>
